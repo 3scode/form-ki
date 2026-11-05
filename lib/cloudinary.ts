@@ -1,10 +1,13 @@
-import { v2 as cloudinary } from "cloudinary";
+let cloudinaryModule: any = null;
 
-/**
- * Upload foto siswa ke Cloudinary lewat server (signed upload), jadi
- * CLOUDINARY_API_SECRET tidak pernah sampai ke browser.
- */
-function configure(): void {
+async function getCloudinary(): Promise<any> {
+  if (!cloudinaryModule) {
+    cloudinaryModule = (await import("cloudinary")).default;
+  }
+  return cloudinaryModule;
+}
+
+async function configure(): Promise<void> {
   const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
   const apiKey = process.env.CLOUDINARY_API_KEY;
   const apiSecret = process.env.CLOUDINARY_API_SECRET;
@@ -15,7 +18,8 @@ function configure(): void {
     );
   }
 
-  cloudinary.config({ cloud_name: cloudName, api_key: apiKey, api_secret: apiSecret, secure: true });
+  const { v2 } = await getCloudinary();
+  v2.config({ cloud_name: cloudName, api_key: apiKey, api_secret: apiSecret, secure: true });
 }
 
 /**
@@ -53,11 +57,12 @@ export async function deletePhotos(urls: string[]): Promise<void> {
     .filter((id): id is string => Boolean(id));
   if (publicIds.length === 0) return;
 
-  configure();
+  await configure();
 
+  const { v2 } = await getCloudinary();
   for (let index = 0; index < publicIds.length; index += 100) {
     const batch = publicIds.slice(index, index + 100);
-    await cloudinary.api.delete_resources(batch, {
+    await v2.api.delete_resources(batch, {
       resource_type: "image",
       type: "upload",
       invalidate: true,
@@ -66,17 +71,18 @@ export async function deletePhotos(urls: string[]): Promise<void> {
 }
 
 export async function uploadPhoto(buffer: Buffer, folder = "ki-2026/foto"): Promise<string> {
-  configure();
+  await configure();
 
+  const { v2 } = await getCloudinary();
   return new Promise<string>((resolve, reject) => {
-    const stream = cloudinary.uploader.upload_stream(
+    const stream = v2.uploader.upload_stream(
       {
         folder,
         resource_type: "image",
         // Batasi dimensi supaya file dari HP tidak membebani halaman cetak.
         transformation: [{ width: 1600, height: 1600, crop: "limit" }, { quality: "auto" }],
       },
-      (error, result) => {
+      (error: any, result: any) => {
         if (error || !result) {
           reject(error ?? new Error("Cloudinary tidak mengembalikan URL foto."));
           return;
