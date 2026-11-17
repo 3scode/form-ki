@@ -87,7 +87,7 @@ Setelah login berhasil, sistem mendeteksi `Jurusan` siswa dan menampilkan form y
   * *Kelas:* \[Kelas Siswa\]
   * *Pertanyaan & Jawaban:* (Sejarah, Manfaat, Hasil)
   * *Lampiran:* Foto yang diunggah siswa (diambil dari URL Cloudinary).
-  * *Footer:* Tanda Tangan Wakahumas (beserta *space* kosong).
+  * *Footer:* Tanda Tangan Kaprodi sesuai jurusan siswa (beserta *space* kosong).
 
 ## 6. Database Schema (Draft - Supabase)
 

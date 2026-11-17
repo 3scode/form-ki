@@ -1,7 +1,7 @@
 import { WorksheetQr } from "@/components/WorksheetQr";
 import { formatDate } from "@/lib/format";
 import { HISTORY_TOPIC } from "@/lib/questions";
-import { getMajorLabel } from "@/lib/types";
+import { getMajorLabel, MAJOR_HEADS } from "@/lib/types";
 import type { Student, Submission } from "@/lib/types";
 
 type WorksheetProps = {
@@ -12,6 +12,8 @@ type WorksheetProps = {
 };
 
 export function Worksheet({ student, submission, qrUrl }: WorksheetProps) {
+  const head = MAJOR_HEADS[student.major];
+
   return (
     <>
       <header className="border-b-2 border-gray-900 pb-4">
@@ -99,14 +101,16 @@ export function Worksheet({ student, submission, qrUrl }: WorksheetProps) {
         </section>
       </div>
 
-      <footer className="mt-6 flex justify-end">
-        <div className="text-center text-[10pt] leading-relaxed text-gray-800">
-          <p>
+      <footer className="mt-6">
+        <div className="flex items-start justify-between gap-4 text-[10pt] leading-relaxed text-gray-800">
+          <p className="text-left">
             Yogyakarta, {submission ? formatDate(submission.created_at) : "........................"}
           </p>
-          <p>Wakahumas</p>
-          <div className="h-[16mm]" />
-          <p className="font-semibold">(....................................................)</p>
+          <div className="text-center">
+            <p>Mengetahui</p>
+            <p>{head.title},</p>
+            <p className="mt-[35mm] font-semibold">{head.name}</p>
+          </div>
         </div>
       </footer>
     </>

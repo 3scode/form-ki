@@ -101,8 +101,8 @@ ke lembar berikutnya.
 - **Dashboard** (`/admin`): kartu statistik, pencarian nama/NISN, filter status/kelas/jurusan,
   pagination, pratinjau foto untuk validasi, dan pemilihan siswa untuk cetak lembar kerja.
 - **Cetak lembar kerja** (`/admin/print?ids=...`): satu halaman A4 per siswa berisi identitas,
-  pertanyaan + jawaban, foto, dan kolom tanda tangan Wakahumas. Sidebar/header disembunyikan lewat
-  CSS `@media print`.
+  pertanyaan + jawaban, foto, dan kolom tanda tangan Kaprodi sesuai jurusan. Sidebar/header
+  disembunyikan lewat CSS `@media print`.
 
 ## Catatan implementasi
 

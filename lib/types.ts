@@ -10,6 +10,16 @@ export const MAJOR_LABELS: Record<Major, string> = {
   FKK: "Farmasi Klinik dan Komunitas",
 };
 
+/** Nama Kaprodi yang menandatangani lembar kerja per jurusan. */
+export const MAJOR_HEADS: Record<Major, { title: string; name: string }> = {
+  TKR: { title: "Kaprodi TKR", name: "DADANG COKROWINOTO, S.ST." },
+  TPL: { title: "Kaprodi TPL", name: "ATO SURYANTO, S.T." },
+  TSM: { title: "Kaprodi TSM", name: "ALI IMRON, S.T." },
+  TKJ: { title: "Kaprodi TKJ", name: "HJ. NANI SUPRIYANI, S.Kom." },
+  TEI: { title: "Kaprodi TEI", name: "ANDI RUSNANDI, S.T." },
+  FKK: { title: "Kaprodi FKK", name: "REGITA ADRIAN NUROSY, S.Farm." },
+};
+
 export function getMajorLabel(major: Major): string {
   return MAJOR_LABELS[major];
 }
