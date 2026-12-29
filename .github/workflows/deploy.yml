@@ -1,0 +1,31 @@
+name: Deploy
+
+on:
+  push:
+    branches: [prod]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Cek secret deploy
+        id: gate
+        env:
+          HAS_HOST: ${{ secrets.SSH_HOST != '' }}
+        run: echo "ok=$HAS_HOST" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy ke VPS
+        if: steps.gate.outputs.ok == 'true'
+        uses: appleboy/ssh-action@v1.2.2
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          port: ${{ secrets.SSH_PORT || 22 }}
+          script: |
+            set -e
+            cd /opt/form-ki
+            git pull --ff-only origin prod
+            docker compose up -d --build --remove-orphans
+            docker image prune -f
