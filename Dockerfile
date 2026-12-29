@@ -20,12 +20,19 @@ ENV NODE_ENV=production \
     PORT=3000 \
     HOSTNAME=0.0.0.0
 
-RUN addgroup --system --gid 1001 nodejs && adduser --system --uid 1001 --ingroup nodejs nextjs
+# Bun untuk menjalankan src/db/migrate.ts (TypeScript langsung, tanpa build step).
+RUN apk add --no-cache bun && addgroup --system --gid 1001 nodejs && adduser --system --uid 1001 --ingroup nodejs nextjs
 
 COPY --from=build /app/public ./public
 COPY --from=build --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=build --chown=nextjs:nodejs /app/.next/static ./.next/static
+# Migrasi otomatis saat start (Levelrail / compose)
+COPY --from=build --chown=nextjs:nodejs /app/drizzle ./drizzle
+COPY --from=build --chown=nextjs:nodejs /app/src/db ./src/db
+COPY --from=build --chown=nextjs:nodejs /app/node_modules/drizzle-orm ./node_modules/drizzle-orm
+COPY --from=build --chown=nextjs:nodejs /app/node_modules/postgres ./node_modules/postgres
 
 USER nextjs
 EXPOSE 3000
-CMD ["node", "server.js"]
+# Jalankan migrasi dulu, lalu server (exec agar SIGTERM diterima server.js).
+CMD ["sh", "-c", "bun src/db/migrate.ts && exec node server.js"]

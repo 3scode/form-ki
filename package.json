@@ -11,6 +11,7 @@
     "build": "next build",
     "start": "next start",
     "db:generate": "drizzle-kit generate",
+    "db:migrate:prod": "bun src/db/migrate.ts",
     "db:push": "drizzle-kit push",
     "db:migrate": "drizzle-kit migrate",
     "db:studio": "drizzle-kit studio"
