@@ -92,7 +92,7 @@ export async function POST(request: Request) {
   } catch (error) {
     console.error("Import siswa gagal:", error);
     return NextResponse.json(
-      { error: "Gagal menyimpan data ke database. Periksa koneksi Supabase lalu coba lagi." },
+      { error: "Gagal menyimpan data ke database. Periksa koneksi database lalu coba lagi." },
       { status: 500 },
     );
   }

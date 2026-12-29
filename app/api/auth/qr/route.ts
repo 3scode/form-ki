@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { readDb } from "@/lib/store";
+import { findStudentByCredentials } from "@/lib/store";
 import { STUDENT_COOKIE, cookieOptions, sign } from "@/lib/session";
 
 export async function POST(request: Request) {
@@ -10,8 +10,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Token QR tidak valid." }, { status: 400 });
   }
 
-  const db = await readDb();
-  const student = db.students.find((item) => item.login_token === token);
+  const student = await findStudentByCredentials("login_token", token);
 
   if (!student) {
     return NextResponse.json(

@@ -1,24 +1,33 @@
-import { randomBytes, randomInt, randomUUID } from "node:crypto";
+import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import { deletePhotos } from "./cloudinary";
-import { getSupabase } from "./supabase";
+import { db } from "@db";
+import { students, submissions, type StudentRow, type SubmissionRow } from "@db/schema";
 import type { Database, Major, Student, Submission } from "./types";
 
-const STUDENT_COLUMNS =
-  "id, nisn, name, class, major, password, login_token, is_submitted, created_at";
-const SUBMISSION_COLUMNS =
-  "id, student_id, photo_url, answer_history, answer_benefit, answer_result, created_at";
-
-type StudentRow = Omit<Student, "major"> & { major: string };
-
 function toStudent(row: StudentRow): Student {
-  return { ...row, major: row.major as Major };
+  return {
+    id: row.id,
+    nisn: row.nisn,
+    name: row.name,
+    class: row.class,
+    major: row.major as Major,
+    password: row.password,
+    login_token: row.loginToken,
+    is_submitted: row.isSubmitted,
+    created_at: row.createdAt.toISOString(),
+  };
 }
 
-function fail(table: string, message: string): never {
-  const hint = /schema cache|does not exist/i.test(message)
-    ? " Tabel belum ada di database: jalankan isi supabase/schema.sql di Supabase SQL Editor pada project yang sama dengan NEXT_PUBLIC_SUPABASE_URL."
-    : "";
-  throw new Error(`Supabase gagal mengakses tabel ${table}: ${message}.${hint}`);
+function toSubmission(row: SubmissionRow): Submission {
+  return {
+    id: row.id,
+    student_id: row.studentId,
+    photo_url: row.photoUrl,
+    answer_history: row.answerHistory,
+    answer_benefit: row.answerBenefit,
+    answer_result: row.answerResult,
+    created_at: row.createdAt.toISOString(),
+  };
 }
 
 /** Data siswa sudah terhapus, jadi kegagalan Cloudinary hanya dicatat. */
@@ -40,18 +49,14 @@ function chunk<T>(items: T[], size: number): T[][] {
 }
 
 export async function readDb(): Promise<Database> {
-  const supabase = getSupabase();
-  const [students, submissions] = await Promise.all([
-    supabase.from("students").select(STUDENT_COLUMNS),
-    supabase.from("submissions").select(SUBMISSION_COLUMNS),
+  const [studentRows, submissionRows] = await Promise.all([
+    db.select().from(students).orderBy(asc(students.createdAt)),
+    db.select().from(submissions),
   ]);
 
-  if (students.error) fail("students", students.error.message);
-  if (submissions.error) fail("submissions", submissions.error.message);
-
   return {
-    students: ((students.data ?? []) as StudentRow[]).map(toStudent),
-    submissions: (submissions.data ?? []) as Submission[],
+    students: studentRows.map(toStudent),
+    submissions: submissionRows.map(toSubmission),
   };
 }
 
@@ -71,62 +76,47 @@ export async function importStudents(
 ): Promise<{ inserted: number; updated: number }> {
   if (rows.length === 0) return { inserted: 0, updated: 0 };
 
-  const supabase = getSupabase();
-
-  type ExistingRow = {
-    id: string;
-    nisn: string;
-    password: string;
-    login_token: string;
-    is_submitted: boolean;
-    created_at: string;
-  };
-  const existing: ExistingRow[] = [];
-  // Dipecah supaya URL PostgREST tidak kepanjangan saat import ribuan baris.
-  for (const batch of chunk(rows.map((row) => row.nisn), 200)) {
-    const { data, error } = await supabase
-      .from("students")
-      .select("id, nisn, password, login_token, is_submitted, created_at")
-      .in("nisn", batch);
-    if (error) fail("students", error.message);
-    existing.push(...((data ?? []) as ExistingRow[]));
+  const existingRows: Array<Pick<StudentRow, "id" | "nisn">> = [];
+  // Dipecah supaya daftar NISN tidak melebihi batas parameter query.
+  for (const batch of chunk(rows.map((row) => row.nisn), 500)) {
+    const found = await db
+      .select({ id: students.id, nisn: students.nisn })
+      .from(students)
+      .where(inArray(students.nisn, batch));
+    existingRows.push(...found);
   }
 
-  const byNisn = new Map(existing.map((student) => [student.nisn, student]));
-  const now = new Date().toISOString();
+  const byNisn = new Map(existingRows.map((row) => [row.nisn, row]));
 
-  const payload = rows.map((row) => {
-    const current = byNisn.get(row.nisn);
-    if (current) {
-      return {
-        id: current.id,
+  await db.transaction(async (tx) => {
+    const newRows = rows
+      .filter((row) => !byNisn.has(row.nisn))
+      .map((row) => ({
         nisn: row.nisn,
         name: row.name,
         class: row.className,
         major: row.major,
-        password: current.password,
-        login_token: current.login_token,
-        is_submitted: current.is_submitted,
-        created_at: current.created_at,
-      };
-    }
-    return {
-      id: randomUUID(),
-      nisn: row.nisn,
-      name: row.name,
-      class: row.className,
-      major: row.major,
-      password: randomInt(100000, 1000000).toString(),
-      login_token: randomBytes(16).toString("hex"),
-      is_submitted: false,
-      created_at: now,
-    };
-  });
+        password: sql`lpad((floor(random() * 900000) + 100000)::text, 6, '0')`,
+        loginToken: sql`md5(random()::text || clock_timestamp()::text)`,
+      }));
 
-  const { error: writeError } = await supabase
-    .from("students")
-    .upsert(payload, { onConflict: "nisn" });
-  if (writeError) fail("students", writeError.message);
+    const updatedRows = rows
+      .filter((row) => byNisn.has(row.nisn))
+      .map((row) => ({
+        nisn: row.nisn,
+        name: row.name,
+        class: row.className,
+        major: row.major,
+      }));
+
+    if (newRows.length > 0) await tx.insert(students).values(newRows);
+    for (const row of updatedRows) {
+      await tx
+        .update(students)
+        .set({ name: row.name, class: row.class, major: row.major })
+        .where(eq(students.nisn, row.nisn));
+    }
+  });
 
   const updated = rows.filter((row) => byNisn.has(row.nisn)).length;
   return { inserted: rows.length - updated, updated };
@@ -143,40 +133,34 @@ export type StudentMutation =
   | { ok: true; student: Student }
   | { ok: false; reason: "duplicate-nisn" | "not-found" };
 
+function studentTokenPair() {
+  return {
+    password: sql`lpad((floor(random() * 900000) + 100000)::text, 6, '0')`,
+    loginToken: sql`md5(random()::text || clock_timestamp()::text)`,
+  };
+}
+
 /** Siswa baru dapat password 6 digit dan token QR baru; status mulai dari belum mengisi. */
 export async function createStudent(input: StudentInput): Promise<StudentMutation> {
-  const supabase = getSupabase();
+  const existing = await db
+    .select({ id: students.id })
+    .from(students)
+    .where(eq(students.nisn, input.nisn))
+    .limit(1);
+  if (existing.length > 0) return { ok: false, reason: "duplicate-nisn" };
 
-  const { data: existing, error: readError } = await supabase
-    .from("students")
-    .select("id")
-    .eq("nisn", input.nisn)
-    .maybeSingle();
-  if (readError) fail("students", readError.message);
-  if (existing) return { ok: false, reason: "duplicate-nisn" };
-
-  const { data, error } = await supabase
-    .from("students")
-    .insert({
-      id: randomUUID(),
-      nisn: input.nisn,
-      name: input.name,
-      class: input.class,
-      major: input.major,
-      password: randomInt(100000, 1000000).toString(),
-      login_token: randomBytes(16).toString("hex"),
-      is_submitted: false,
-      created_at: new Date().toISOString(),
-    })
-    .select(STUDENT_COLUMNS)
-    .single();
-
-  if (error) {
-    if (error.code === "23505") return { ok: false, reason: "duplicate-nisn" };
-    fail("students", error.message);
+  try {
+    const [row] = await db
+      .insert(students)
+      .values({ ...input, ...studentTokenPair() })
+      .returning();
+    return { ok: true, student: toStudent(row) };
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("students_nisn_key")) {
+      return { ok: false, reason: "duplicate-nisn" };
+    }
+    throw error;
   }
-
-  return { ok: true, student: toStudent(data as StudentRow) };
 }
 
 /** Password, token QR, dan status pengisian tidak diubah lewat edit data siswa. */
@@ -184,85 +168,51 @@ export async function updateStudent(
   id: string,
   input: StudentInput,
 ): Promise<StudentMutation> {
-  const supabase = getSupabase();
+  const duplicate = await db
+    .select({ id: students.id })
+    .from(students)
+    .where(and(eq(students.nisn, input.nisn), ne(students.id, id)))
+    .limit(1);
+  if (duplicate.length > 0) return { ok: false, reason: "duplicate-nisn" };
 
-  const { data: existing, error: readError } = await supabase
-    .from("students")
-    .select("id")
-    .eq("nisn", input.nisn)
-    .neq("id", id)
-    .maybeSingle();
-  if (readError) fail("students", readError.message);
-  if (existing) return { ok: false, reason: "duplicate-nisn" };
+  const [row] = await db
+    .update(students)
+    .set({ nisn: input.nisn, name: input.name, class: input.class, major: input.major })
+    .where(eq(students.id, id))
+    .returning();
 
-  const { data, error } = await supabase
-    .from("students")
-    .update({
-      nisn: input.nisn,
-      name: input.name,
-      class: input.class,
-      major: input.major,
-    })
-    .eq("id", id)
-    .select(STUDENT_COLUMNS)
-    .maybeSingle();
-
-  if (error) {
-    if (error.code === "23505") return { ok: false, reason: "duplicate-nisn" };
-    fail("students", error.message);
-  }
-  if (!data) return { ok: false, reason: "not-found" };
-
-  return { ok: true, student: toStudent(data as StudentRow) };
+  if (!row) return { ok: false, reason: "not-found" };
+  return { ok: true, student: toStudent(row) };
 }
 
 /** Mengosongkan tabel siswa; submission ikut terhapus lewat on delete cascade. */
 export async function deleteAllStudents(): Promise<number> {
-  const supabase = getSupabase();
+  const photoRows = await db
+    .select({ photoUrl: submissions.photoUrl })
+    .from(submissions);
 
-  const { data: submissions, error: readError } = await supabase
-    .from("submissions")
-    .select("photo_url");
-  if (readError) fail("submissions", readError.message);
+  const deleted = await db.delete(students).returning({ id: students.id });
 
-  const { data, error } = await supabase
-    .from("students")
-    .delete()
-    .not("id", "is", null)
-    .select("id");
-  if (error) fail("students", error.message);
+  await purgePhotoFiles(photoRows.map((row) => row.photoUrl));
 
-  const photoUrls = ((submissions ?? []) as Array<{ photo_url: string }>).map(
-    (row) => row.photo_url,
-  );
-  await purgePhotoFiles(photoUrls);
-
-  return data?.length ?? 0;
+  return deleted.length;
 }
 
-/** Submission siswa ikut terhapus lewat on delete cascade di skema Supabase. */
+/** Submission siswa ikut terhapus lewat on delete cascade di skema database. */
 export async function deleteStudent(id: string): Promise<boolean> {
-  const supabase = getSupabase();
+  const [submission] = await db
+    .select({ photoUrl: submissions.photoUrl })
+    .from(submissions)
+    .where(eq(submissions.studentId, id))
+    .limit(1);
 
-  const { data: submission, error: readError } = await supabase
-    .from("submissions")
-    .select("photo_url")
-    .eq("student_id", id)
-    .maybeSingle();
-  if (readError) fail("submissions", readError.message);
+  const deleted = await db
+    .delete(students)
+    .where(eq(students.id, id))
+    .returning({ id: students.id });
+  if (deleted.length === 0) return false;
 
-  const { data, error } = await supabase
-    .from("students")
-    .delete()
-    .eq("id", id)
-    .select("id")
-    .maybeSingle();
-  if (error) fail("students", error.message);
-  if (!data) return false;
-
-  const photo = (submission as { photo_url: string } | null)?.photo_url;
-  if (photo) await purgePhotoFiles([photo]);
-
+  if (submission) await purgePhotoFiles([submission.photoUrl]);
   return true;
 }
 
@@ -285,45 +235,47 @@ export async function submitWorksheet(
   studentId: string,
   answers: WorksheetAnswers,
 ): Promise<SubmitResult> {
-  const supabase = getSupabase();
+  const claimed = await db
+    .update(students)
+    .set({ isSubmitted: true })
+    .where(and(eq(students.id, studentId), eq(students.isSubmitted, false)))
+    .returning({ id: students.id });
 
-  const { data: claimed, error: claimError } = await supabase
-    .from("students")
-    .update({ is_submitted: true })
-    .eq("id", studentId)
-    .eq("is_submitted", false)
-    .select("id")
-    .maybeSingle();
-  if (claimError) fail("students", claimError.message);
-
-  if (!claimed) {
-    const { data: student, error: readError } = await supabase
-      .from("students")
-      .select("id")
-      .eq("id", studentId)
-      .maybeSingle();
-    if (readError) fail("students", readError.message);
+  if (claimed.length === 0) {
+    const [student] = await db
+      .select({ id: students.id })
+      .from(students)
+      .where(eq(students.id, studentId))
+      .limit(1);
     if (!student) return { ok: false, status: 401, error: "Data siswa tidak ditemukan." };
     return { ok: false, status: 409, error: "Kamu sudah mengirim lembar kerja sebelumnya." };
   }
 
-  const { error: insertError } = await supabase.from("submissions").insert({
-    id: randomUUID(),
-    student_id: studentId,
-    photo_url: answers.photo_url,
-    answer_history: answers.answer_history,
-    answer_benefit: answers.answer_benefit,
-    answer_result: answers.answer_result,
-    created_at: new Date().toISOString(),
-  });
-
-  if (insertError) {
+  try {
+    await db.insert(submissions).values({
+      studentId,
+      photoUrl: answers.photo_url,
+      answerHistory: answers.answer_history,
+      answerBenefit: answers.answer_benefit,
+      answerResult: answers.answer_result,
+    });
+  } catch (error) {
     // Batalkan klaim supaya siswa bisa mencoba mengirim ulang.
-    await supabase.from("students").update({ is_submitted: false }).eq("id", studentId);
-    fail("submissions", insertError.message);
+    await db.update(students).set({ isSubmitted: false }).where(eq(students.id, studentId));
+    throw error;
   }
 
   return { ok: true };
+}
+
+/** Cari siswa berdasarkan NISN (login manual) atau token QR (login kartu). */
+export async function findStudentByCredentials(
+  key: "nisn" | "login_token",
+  value: string,
+): Promise<Student | null> {
+  const column = key === "nisn" ? students.nisn : students.loginToken;
+  const [row] = await db.select().from(students).where(eq(column, value)).limit(1);
+  return row ? toStudent(row) : null;
 }
 
 export function getSubmission(db: Database, studentId: string): Submission | undefined {

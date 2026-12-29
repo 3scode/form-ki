@@ -5,8 +5,8 @@ QR), form dinamis per jurusan, tracking admin, cetak kartu kredensial, dan cetak
 
 Dibangun dengan **Next.js 16 (App Router, Turbopack)**, **React 19.3**, **Tailwind CSS 4.3**,
 **TypeScript 7**, **SheetJS (xlsx) 0.20.3** untuk import Excel, **qrcode.react 4.2** untuk QR Code,
-**Supabase (PostgreSQL)** sebagai database, dan **Cloudinary** untuk penyimpanan foto, dengan tema
-menyerupai **TailAdmin**.
+**PostgreSQL 16 (Docker Compose) + Drizzle ORM** sebagai database, dan **Cloudinary** untuk
+penyimpanan foto, dengan tema menyerupai **TailAdmin**.
 
 > `xlsx` dipasang dari CDN resmi SheetJS (`https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz`)
 > karena paket `xlsx` di npm berhenti di 0.18.5 dan punya kerentanan (prototype pollution & ReDoS).
@@ -18,14 +18,25 @@ Butuh **[Bun](https://bun.sh) 1.4+** (semua instalasi, script, dan runtime memak
 
 ```bash
 bun install
-cp .env.example .env.local   # isi kredensial Supabase & Cloudinary
+cp .env.example .env.local   # isi DATABASE_URL, POSTGRES_*, kredensial Cloudinary
+bun run db:push              # buat tabel students & submissions di database lokal
 bun run dev
 ```
 
-Sebelum aplikasi dipakai, buat tabel `students` dan `submissions` dengan menjalankan isi
-`supabase/schema.sql` di **Supabase Dashboard → SQL Editor** (sekali saja). Buka
-<http://localhost:3000>, login admin, lalu unggah data siswa lewat **Import data**. Database baru
-mulai kosong — tidak ada data contoh yang dibuat otomatis.
+Database baru mulai kosong — tidak ada data contoh yang dibuat otomatis. Buka
+<http://localhost:3000>, login admin, lalu unggah data siswa lewat **Import data**.
+
+### Menjalankan dengan Docker
+
+```bash
+cp .env.example .env         # isi semua variabel (POSTGRES_*, Cloudinary, admin)
+docker compose up -d --build # jalankan db + app (app menunggu db healthy)
+bun run db:push              # push schema ke database di container (butuh DATABASE_URL ke localhost:5432)
+```
+
+Port `5432` container `db` diekspos ke host, jadi `bun run db:push`, `bun run db:migrate`, dan
+`bun run db:studio` bisa dijalankan dari host memakai `DATABASE_URL` yang mengarah ke
+`localhost:5432`. Data tersimpan di named volume `pgdata`.
 
 `bunfig.toml` berisi `[run] bun = true`, jadi `bun run dev`, `bun run build`, dan `bun run start`
 semua dijalankan di runtime Bun (setara `bun --bun run ...`). Script lain yang setara:
@@ -48,9 +59,8 @@ Salin `.env.example` menjadi `.env.local` bila perlu:
 
 | Variabel | Fungsi |
 | --- | --- |
-| `NEXT_PUBLIC_SUPABASE_URL` | Project URL Supabase, dipakai klien server |
-| `SUPABASE_SERVICE_ROLE_KEY` | Service role key (server-only) untuk baca/tulis tabel; **jangan** diberi prefix `NEXT_PUBLIC_` |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Opsional; belum dipakai kode karena akses data hanya dari server |
+| `DATABASE_URL` | Koneksi PostgreSQL, dipakai Drizzle ORM (server-only) |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | Kredensial container Postgres di `docker-compose.yml` |
 | `CLOUDINARY_CLOUD_NAME` | Nama cloud Cloudinary |
 | `CLOUDINARY_API_KEY` | API key Cloudinary |
 | `CLOUDINARY_API_SECRET` | API secret Cloudinary (server-only), dipakai signed upload |
@@ -106,15 +116,16 @@ ke lembar berikutnya.
 
 ## Catatan implementasi
 
-- Penyimpanan data memakai Supabase (`lib/store.ts` → tabel `students` dan `submissions`, skema di
-  `supabase/schema.sql`). Foto siswa diunggah ke Cloudinary lewat `app/api/upload` (signed upload
-  dari server, `CLOUDINARY_API_SECRET` tidak pernah dikirim ke browser) dan URL `secure_url`-nya
-  disimpan di `submissions.photo_url`.
-- Akses database dari server memakai `SUPABASE_SERVICE_ROLE_KEY`, jadi RLS aktif tanpa policy
-  publik. Jangan pernah memakai key tersebut di komponen client.
-- Login admin tetap memakai `ADMIN_EMAIL` / `ADMIN_PASSWORD` (cookie sesi HMAC), bukan Supabase Auth.
+- Penyimpanan data memakai PostgreSQL lokal (Docker Compose) dengan Drizzle ORM (`lib/store.ts`,
+  skema Drizzle di `src/db/schema.ts`, koneksi di `src/db/index.ts`). Foto siswa diunggah ke
+  Cloudinary lewat `app/api/upload` (signed upload dari server, `CLOUDINARY_API_SECRET` tidak
+  pernah dikirim ke browser) dan URL `secure_url`-nya disimpan di `submissions.photo_url`.
+- Akses database hanya dari server (`DATABASE_URL` tanpa prefix `NEXT_PUBLIC_`); jangan pernah
+  mengimpor `src/db` dari komponen client.
+- Skema dikelola dengan drizzle-kit: `bun run db:generate`, `bun run db:push`, `bun run db:migrate`,
+  `bun run db:studio`.
+- Login admin memakai `ADMIN_EMAIL` / `ADMIN_PASSWORD` (cookie sesi HMAC di `lib/session.ts`).
   Tabel `admins` di PRD belum dipakai.
-- Autentikasi admin memakai cookie sesi bertanda tangan HMAC (`lib/session.ts`), bukan Supabase Auth.
 - Desain kartu sengaja memakai border/teks gelap sehingga tetap terbaca bila opsi “Background
   graphics” dimatikan, meskipun warna latar password akan hilang.
 - Seluruh dependency memakai versi stabil terbaru per November 2026 dan audit bersih (0

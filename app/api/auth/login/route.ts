@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { readDb } from "@/lib/store";
+import { findStudentByCredentials } from "@/lib/store";
 import { STUDENT_COOKIE, cookieOptions, sign } from "@/lib/session";
 
 export async function POST(request: Request) {
@@ -11,8 +11,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "NISN dan password wajib diisi." }, { status: 400 });
   }
 
-  const db = await readDb();
-  const student = db.students.find((item) => item.nisn === nisn);
+  const student = await findStudentByCredentials("nisn", nisn);
 
   if (!student || student.password !== password) {
     return NextResponse.json(
