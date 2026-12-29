@@ -3,6 +3,7 @@ import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 
 import * as schema from "./schema";
+import { resolveDatabaseUrl } from "./url";
 
 export type Database = PostgresJsDatabase<typeof schema>;
 
@@ -14,13 +15,7 @@ export type Database = PostgresJsDatabase<typeof schema>;
 const globalForDb = globalThis as unknown as { db?: Database };
 
 function createDb(): Database {
-  const databaseUrl = process.env.DATABASE_URL;
-  if (!databaseUrl) {
-    throw new Error(
-      "DATABASE_URL belum diisi. Salin .env.example ke .env lalu isi DATABASE_URL.",
-    );
-  }
-  return drizzle(postgres(databaseUrl, { onnotice: () => {} }), { schema });
+  return drizzle(postgres(resolveDatabaseUrl(), { onnotice: () => {} }), { schema });
 }
 
 export const db: Database = new Proxy({} as Database, {
